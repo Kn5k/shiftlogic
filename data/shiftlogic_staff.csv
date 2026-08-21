@@ -1,0 +1,11 @@
+Staff ID,Full Name,Certifications (comma/semicolon separated),Max Hours/Week,Min Rest Hours,"Unavailable Dates (YYYY-MM-DD, comma separated)"
+S001,Ava Bennett,RN;BLS,40,10,"2026-08-12,2026-08-19"
+S002,Liam Carter,RN;ACLS,36,10,2026-08-14
+S003,Maya Rodriguez,CNA;BLS,40,8,"2026-08-11,2026-08-18"
+S004,Noah Williams,RN;BLS,32,10,2026-08-15
+S005,Emma Thompson,CNA;CPR,40,8,2026-08-13
+S006,Oliver Davis,RN;ACLS;BLS,40,10,2026-08-16
+S007,Sophia Wilson,CNA;BLS,36,8,2026-08-17
+S008,Ethan Martinez,RN;BLS,40,10,2026-08-10
+S009,Isabella Moore,LPN;BLS,40,8,"2026-08-14,2026-08-21"
+S010,James Anderson,RN;ACLS,36,10,2026-08-12

@@ -1,0 +1,17 @@
+{
+  "name": "shiftlogic-workspace",
+  "version": "1.0.0",
+  "description": "ShiftLogic - Constraint-satisfaction shift scheduler and staffing optimizer",
+  "private": true,
+  "scripts": {
+    "dev": "node -e \"const { spawn } = require('child_process'); const be = spawn(process.platform === 'win32' ? 'python' : 'python3', ['backend/backend/be/app.py'], { stdio: 'inherit', shell: true }); const fe = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'dev'], { cwd: 'fr/shift-logic', stdio: 'inherit', shell: true }); process.on('SIGINT', () => { be.kill(); fe.kill(); process.exit(); });\"",
+    "dev:backend": "python backend/backend/be/app.py",
+    "dev:frontend": "npm --prefix fr/shift-logic run dev",
+    "build:frontend": "npm --prefix fr/shift-logic run build",
+    "test:backend": "python -m pytest backend/backend/be/test_app.py -v",
+    "seed:demo": "python backend/backend/be/seed_demo.py"
+  },
+  "keywords": ["shiftlogic", "scheduling", "flask", "nextjs"],
+  "author": "",
+  "license": "ISC"
+}

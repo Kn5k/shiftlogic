@@ -1,0 +1,667 @@
+Prompt 3 — Seed Data + Adversarial Test Suite + Independent Schedule Verification
+
+Read this entire prompt before making changes.
+
+We are continuing the ShiftLogic backend.
+
+Part 1 and Part 2 are complete and verified.
+
+Do not rebuild the existing architecture.
+
+Do not rewrite the solver.
+
+Do not add frontend code.
+
+Do not deploy yet.
+
+This phase has one purpose:
+
+prove that the backend actually produces correct schedules and correctly handles impossible scheduling situations.
+
+1. FROZEN SOLVER RULE
+
+scheduler.py is frozen.
+
+DO NOT MODIFY scheduler.py under any circumstances.
+
+Do not optimize it.
+
+Do not refactor it.
+
+Do not replace it.
+
+Do not add logic to it.
+
+The tests in this phase must test the existing solver through the API.
+
+If a test exposes a bug in the solver itself, do not silently modify the solver. Report the exact issue.
+
+2. CREATE seed_demo.py
+
+Create:
+
+seed_demo.py
+
+The seed script must interact with the application through the real HTTP API.
+
+It must NOT write directly to SQLite.
+
+It must NOT import SQLAlchemy models to insert data.
+
+It should use Python's standard HTTP functionality or requests.
+
+Default base URL:
+
+http://127.0.0.1:5000
+
+Allow overriding it with:
+
+SHIFTLOGIC_BASE_URL
+
+Example:
+
+SHIFTLOGIC_BASE_URL=https://example.com python seed_demo.py
+
+The script should:
+
+POST the facility
+capture its returned ID
+POST every staff member
+POST every shift
+call /schedule/generate
+print a useful summary of the generated schedule
+
+If any API request fails unexpectedly, fail loudly with:
+
+HTTP status
+endpoint
+response body
+
+Do not continue as though the seed succeeded.
+
+3. EXACT DEMO FACILITY
+
+Create:
+
+Willow Creek Care
+
+Use the following staff exactly.
+
+s1   Alex Morgan      [RN]       40   10   [2026-08-15]
+s2   Marc Pedromano   [RN,ACLS]  36   12   [2026-08-13,2026-08-19]
+s3   Priya Shah       [LPN]      40   10   [2026-08-14]
+s4   Jordan Lee       [LPN,CNA]  32   10   [2026-08-16,2026-08-17]
+s5   Maya Chen        [CNA]      40    8   [2026-08-14,2026-08-20]
+s6   Theo Brooks      [CNA]      40    8   [2026-08-12]
+s7   Nina Patel       [RN]       36   12   [2026-08-13,2026-08-18]
+s8   Sam Rivera       [LPN]      40   10   [2026-08-15,2026-08-16]
+s9   Riley Adams      [CNA]      32    8   [2026-08-12,2026-08-19]
+s10  Owen Wright      [RN,LPN]   40   12   [2026-08-17]
+s11  Tess Wilson      [CNA]      32    8   [2026-08-14]
+
+Use the exact fields from the API contract.
+
+4. EXACT SHIFT GENERATION
+
+Generate shifts for:
+
+2026-08-10 through 2026-08-16
+
+For each day:
+
+Day shift
+07:00 → 15:00
+
+Certification:
+
+RN if day_index % 3 == 0
+otherwise LPN
+
+Required staff:
+
+2
+
+ID:
+
+{date}-day
+Evening shift
+15:00 → 23:00
+
+Certification:
+
+CNA
+
+Required:
+
+2
+
+ID:
+
+{date}-eve
+Night shift
+23:00 → 07:00
+
+Certification:
+
+RN
+
+Required:
+
+1
+
+ID:
+
+{date}-night
+
+This creates:
+
+7 × 3 = 21 shifts
+
+Generate the schedule for the full seven-day period.
+
+5. CREATE test_app.py
+
+Create a comprehensive integration test suite using Flask's test client.
+
+The tests must run against a fresh temporary SQLite database.
+
+Do not depend on the developer's existing local database.
+
+The suite must be deterministic and repeatable.
+
+Running:
+
+python test_app.py
+
+must start from a clean database.
+
+6. BASIC API TESTS
+
+Test:
+
+Facility
+create facility
+retrieve facility
+nonexistent facility → 404
+missing name → 400
+Staff
+create staff
+retrieve staff list
+lowercase certification becomes uppercase
+duplicate staff → 409
+negative max hours → 400
+nonexistent facility → 404
+invalid unavailable date → 400
+missing required fields → 400
+Shifts
+create shift
+retrieve shifts
+lowercase certification normalized
+duplicate shift → 409
+nonexistent facility → 404
+invalid date → 400
+invalid time such as 9am → 400
+invalid minStaffRequired → 400
+overnight 23:00 → 07:00 → 201
+7. SCHEDULE GENERATION TESTS
+
+Create a realistic facility with approximately 7–11 staff members and approximately 20 shifts.
+
+Generate a schedule.
+
+Confirm:
+
+HTTP 201
+
+Confirm:
+
+scheduleId exists
+assignments is an array
+unfilled is an array
+every assignment contains shiftId
+every assignment contains staffId
+every unfilled result contains:
+shiftId
+needed
+assigned
+reasons
+8. IMPORTANT: DELIBERATELY IMPOSSIBLE SHIFT
+
+Construct an impossible shift deliberately.
+
+Do not make a "probably impossible" test.
+
+Prove mathematically that it is impossible before writing the assertion.
+
+Example:
+
+Create a certification ICU-RN.
+
+Have exactly three staff members with ICU-RN.
+
+Make one unavailable on the target date.
+
+Create a shift requiring:
+
+3 ICU-RN staff
+
+on that date.
+
+Therefore only two eligible people exist while three are required.
+
+Generate the schedule.
+
+Assert that the shift appears in unfilled.
+
+Assert:
+
+assigned < needed
+
+and verify that the reason explains the blocker.
+
+The test must not merely assert that the shift is unfilled.
+
+It must assert that the reason contains a meaningful explanation such as:
+
+unavailable
+
+or:
+
+No staff hold the required certification
+
+depending on how the test is constructed.
+
+9. TEST CERTIFICATION MATCHING
+
+Create:
+
+Staff A: RN
+Staff B: LPN
+
+Create an RN shift.
+
+Generate.
+
+Verify Staff B is never assigned to the RN shift.
+
+Then create an LPN shift and verify an eligible LPN can be assigned.
+
+Also verify lowercase API input:
+
+"certifications": ["rn"]
+
+becomes:
+
+["RN"]
+10. TEST DOUBLE-BOOKING
+
+Create two overlapping shifts.
+
+Example:
+
+08:00 → 12:00
+10:00 → 14:00
+
+Give only one qualified staff member.
+
+Generate.
+
+The same staff member must never appear on both overlapping shifts.
+
+If one shift cannot be filled, it must appear in unfilled.
+
+11. TEST REST PERIOD
+
+Create one staff member with:
+
+minRestHours = 12
+
+Create:
+
+shift A: 07:00 → 15:00
+shift B: 20:00 → 04:00
+
+The gap is only five hours.
+
+The staff member must not be assigned to both.
+
+Verify the generated result does not violate the rest rule.
+
+12. TEST WEEKLY HOURS
+
+Create a staff member with:
+
+maxHoursPerWeek = 8
+
+Create two eight-hour shifts during the same ISO week.
+
+That staff member cannot legally be assigned to both.
+
+Verify the schedule does not exceed 8 hours.
+
+13. TEST UNAVAILABLE DATES
+
+Create staff member:
+
+unavailableDates = ["2026-08-12"]
+
+Create a qualifying shift on:
+
+2026-08-12
+
+Verify the unavailable staff member is never assigned.
+
+14. THE MOST IMPORTANT TEST:
+INDEPENDENT SCHEDULE VALIDATOR
+
+This is mandatory.
+
+Do NOT trust the solver.
+
+Do NOT inspect the solver's internal bookkeeping.
+
+Do NOT call private methods from scheduler.py.
+
+After generating a schedule, take only:
+
+the raw JSON response from the API
+the staff data that was posted
+the shift data that was posted
+
+Then independently reconstruct the relevant data structures inside the test.
+
+Write a validator such as:
+
+validate_schedule_independently(
+    assignments,
+    staff,
+    shifts,
+)
+
+It must independently verify:
+
+A. No overlapping assignments
+
+For every staff member, compare every pair of assigned shifts.
+
+If:
+
+start_a < end_b
+AND
+start_b < end_a
+
+report a violation.
+
+Correctly handle overnight shifts.
+
+B. Weekly hours
+
+Calculate shift duration independently.
+
+Group hours by:
+
+staff_id + ISO calendar year + ISO week
+
+Verify:
+
+total_hours <= maxHoursPerWeek
+C. Rest periods
+
+Sort each staff member's assigned shifts chronologically.
+
+Independently calculate the gap between consecutive shifts.
+
+Verify:
+
+gap >= minRestHours
+D. Certification
+
+For every assignment:
+
+requiredCertification in staff.certifications
+
+must be true.
+
+E. Availability
+
+Verify:
+
+shift.date not in staff.unavailableDates
+F. Staffing capacity
+
+Count assignments per shift.
+
+Verify:
+
+assigned_count <= minStaffRequired
+
+Never allow the solver/API to over-assign a shift.
+
+G. Referential integrity
+
+Every assignment must reference:
+
+an actual posted staff ID
+an actual posted shift ID
+
+After checking everything, print:
+
+Independent schedule verification
+-------------------------------
+Assignments checked: X
+Double-booking violations: 0
+Weekly-hour violations: 0
+Rest-period violations: 0
+Certification violations: 0
+Availability violations: 0
+Staffing-capacity violations: 0
+Referential-integrity violations: 0
+RESULT: PASS
+
+If there is even one violation:
+
+RESULT: FAIL
+
+and the test process must exit with a non-zero status.
+
+Do not report success if any violation exists.
+
+15. FULL CRUD / READ CYCLE
+
+Test this exact flow:
+
+POST /facilities
+      ↓
+POST /staff
+      ↓
+POST /shifts
+      ↓
+POST /schedule/generate
+      ↓
+GET /schedule/:id
+
+The GET result must contain the same schedule information as the POST generation response.
+
+Also test:
+
+GET /staff?facilityId=...
+GET /shifts?facilityId=...
+GET /shifts?facilityId=...&startDate=...&endDate=...
+GET /schedules?facilityId=...
+16. DATE RANGE EDGE CASES
+
+Test:
+
+startDate = 2026-08-16
+endDate = 2026-08-10
+
+Expected:
+
+HTTP 400
+
+Then create a valid facility with no shifts in the requested range.
+
+Generate.
+
+Expected:
+
+HTTP 422
+
+Then create a facility with no staff.
+
+Generate.
+
+Expected:
+
+HTTP 422
+17. TENANT ISOLATION TEST
+
+This is important because ShiftLogic will eventually be multi-tenant.
+
+Create:
+
+Facility A
+Facility B
+
+Put staff only in A.
+
+Put shifts only in B.
+
+Generate a schedule for B.
+
+Verify staff from A can never appear in B's assignments.
+
+Also verify:
+
+GET /staff?facilityId=B
+
+does not expose A's staff.
+
+18. PERSISTENCE TEST
+
+After generating a schedule:
+
+Query the database directly in the test.
+Confirm one schedule row exists.
+Confirm assignment rows correspond to API assignments.
+Confirm unfilled rows correspond to API unfilled results.
+
+Then retrieve:
+
+GET /schedule/:id
+
+and verify the API is reading persisted data rather than reconstructing the schedule from an in-memory object.
+
+19. CORS TEST
+
+Test:
+
+OPTIONS /schedule/generate
+
+Verify the response contains:
+
+Access-Control-Allow-Origin
+Access-Control-Allow-Methods
+Access-Control-Allow-Headers
+20. ERROR RESPONSE TEST
+
+For every expected 4xx failure tested above:
+
+verify the response is JSON and contains exactly the general error structure:
+
+{
+  "error": "..."
+}
+
+Make sure no response contains:
+
+Traceback
+
+or internal Python exception details.
+
+21. RUN EVERYTHING
+
+Run:
+
+python test_app.py
+
+Do not simply inspect the test file.
+
+Actually execute it.
+
+Also run:
+
+python seed_demo.py
+
+against the local running API.
+
+If dependencies are missing, install them using the existing project requirements rather than introducing unnecessary packages.
+
+22. DO NOT FIX TESTS TO MAKE THEM PASS
+
+If a test fails:
+
+determine whether the API is wrong
+determine whether the test assumption is wrong
+determine whether the frozen solver is responsible
+
+Never weaken an assertion simply to get a green test.
+
+Never remove a test because it is inconvenient.
+
+Never change the expected behavior just because the implementation currently behaves differently.
+
+23. FINAL REPORT
+
+Do not respond with simply:
+
+Tests passed.
+
+Provide:
+
+Files created/modified
+Test command
+Actual test output
+
+Show the actual terminal output.
+
+Test count
+
+Report:
+
+Tests run: X
+Passed: X
+Failed: X
+Independent validator
+
+Show the actual validator output including:
+
+Assignments checked: X
+Double-booking violations: 0
+Weekly-hour violations: 0
+Rest-period violations: 0
+Certification violations: 0
+Availability violations: 0
+Staffing-capacity violations: 0
+Referential-integrity violations: 0
+RESULT: PASS
+Seed result
+
+Report:
+
+facility ID
+number of staff created
+number of shifts created
+schedule ID
+number of assignments
+number of unfilled shifts
+Solver integrity
+
+Explicitly confirm:
+
+scheduler.py was not modified.
+Problems
+
+If anything failed, explain exactly what failed.
+
+Do not claim Part 3 is complete unless the tests were actually executed and passed.

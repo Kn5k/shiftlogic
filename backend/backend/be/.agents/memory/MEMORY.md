@@ -1,0 +1,1 @@
+- [ShiftLogic SQLite configuration](shiftlogic-sqlite.md) — keep this foundation SQLite-only when the workspace exposes an unrelated database URL.

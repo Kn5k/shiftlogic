@@ -1,0 +1,663 @@
+Prompt 2 — API Surface + Validation + Solver Integration
+
+IMPORTANT: Read this entire prompt before changing any files.
+
+We are continuing the ShiftLogic backend build.
+
+Part 1 is already complete. Do not rebuild or replace it.
+
+The existing project contains:
+
+scheduler.py — the frozen scheduling solver
+app.py
+config.py
+database.py
+models.py
+requirements.txt
+.env.example
+SQLite database configuration
+
+Part 1 was explicitly verified.
+
+CRITICAL RULE
+
+DO NOT MODIFY scheduler.py.
+
+Do not refactor it.
+
+Do not optimize it.
+
+Do not "fix" it.
+
+Do not replace it with OR-Tools.
+
+Do not add API/database logic to it.
+
+It is a frozen standalone module and must remain exactly as supplied in Part 1.
+
+The job in this part is to build the Flask API around it.
+
+1. OBJECTIVE
+
+Build the complete REST API for ShiftLogic using the existing Flask + SQLAlchemy + SQLite foundation.
+
+The frontend already expects the exact API contract below.
+
+Do not rename routes, JSON fields, HTTP methods, or status codes.
+
+Use camelCase in all API JSON.
+
+Internally, Python/SQLAlchemy may use snake_case.
+
+Every endpoint must return predictable JSON.
+
+Every error must use:
+
+{
+  "error": "plain language message"
+}
+
+Never expose Python tracebacks to the client.
+
+2. API ENDPOINTS
+
+Implement the following.
+
+POST /facilities
+
+Request:
+
+{
+  "name": "Willow Creek Care"
+}
+
+Requirements:
+
+name is required
+must be a non-empty string after trimming
+create facility
+automatically generate its numeric ID
+automatically generate createdAt
+
+Success:
+
+HTTP 201
+
+{
+  "id": 1,
+  "name": "Willow Creek Care",
+  "createdAt": "2026-08-14T..."
+}
+
+Invalid input:
+
+HTTP 400
+
+{
+  "error": "Facility name is required"
+}
+3. GET /facilities/:id
+
+Return:
+
+{
+  "id": 1,
+  "name": "Willow Creek Care",
+  "createdAt": "..."
+}
+
+404 if the facility does not exist.
+
+4. STAFF API
+POST /staff
+
+Request:
+
+{
+  "facilityId": 1,
+  "id": "s1",
+  "name": "Alex Morgan",
+  "certifications": ["rn", " ACLS "],
+  "maxHoursPerWeek": 40,
+  "minRestHours": 10,
+  "unavailableDates": ["2026-08-15"]
+}
+
+Validate:
+
+facilityId required and must reference an existing facility
+id required and non-empty
+name required and non-empty
+certifications must be an array
+certification strings must be non-empty
+certifications must be .strip().upper() before storage
+maxHoursPerWeek must be a positive number
+minRestHours optional, default 8
+minRestHours must be numeric and non-negative
+unavailableDates optional, default []
+every unavailable date must be valid YYYY-MM-DD
+
+Staff IDs are unique within a facility, not globally.
+
+Duplicate:
+
+HTTP 409
+
+{
+  "error": "Staff member with id 's1' already exists for this facility"
+}
+
+Unknown facility:
+
+HTTP 404.
+
+Bad input:
+
+HTTP 400.
+
+Response:
+
+{
+  "id": "s1",
+  "name": "Alex Morgan",
+  "certifications": ["RN", "ACLS"],
+  "maxHoursPerWeek": 40,
+  "minRestHours": 10,
+  "unavailableDates": ["2026-08-15"]
+}
+
+Do not include facilityId in the response.
+
+GET /staff?facilityId=<id>
+
+facilityId is mandatory.
+
+Missing:
+
+400
+
+Unknown facility:
+
+404
+
+Success:
+
+200
+
+Return an array of staff objects in the exact response shape above.
+
+5. SHIFT API
+POST /shifts
+
+Request:
+
+{
+  "facilityId": 1,
+  "id": "2026-08-10-day",
+  "date": "2026-08-10",
+  "startTime": "07:00",
+  "endTime": "15:00",
+  "requiredCertification": "rn",
+  "minStaffRequired": 2
+}
+
+Validation:
+
+facility must exist
+ID must be non-empty
+duplicate (facilityId, id) → 409
+date must be valid YYYY-MM-DD
+startTime must be valid HH:MM
+endTime must be valid HH:MM
+requiredCertification must be non-empty
+normalize certification with .strip().upper()
+minStaffRequired defaults to 1
+minStaffRequired must be a positive integer
+
+IMPORTANT:
+
+Do not reject overnight shifts.
+
+For example:
+
+23:00 → 07:00
+
+is valid.
+
+The existing scheduler.py already handles overnight shifts.
+
+Response:
+
+{
+  "id": "2026-08-10-day",
+  "date": "2026-08-10",
+  "startTime": "07:00",
+  "endTime": "15:00",
+  "requiredCertification": "RN",
+  "minStaffRequired": 2
+}
+GET /shifts
+
+Required:
+
+facilityId
+
+Optional:
+
+startDate
+
+endDate
+
+Example:
+
+/shifts?facilityId=1&startDate=2026-08-10&endDate=2026-08-16
+
+Validate optional dates if supplied.
+
+Filter inclusively.
+
+Sort by:
+
+date
+startTime
+ID
+
+Return the exact shift response shape.
+
+6. THE MOST IMPORTANT ENDPOINT
+POST /schedule/generate
+
+Request:
+
+{
+  "facilityId": 1,
+  "startDate": "2026-08-10",
+  "endDate": "2026-08-16"
+}
+
+Validate:
+
+facility exists
+both dates are valid
+endDate >= startDate
+
+If:
+
+endDate < startDate
+
+return:
+
+HTTP 400
+
+If facility has no staff:
+
+HTTP 422
+
+If date range contains no shifts:
+
+HTTP 422
+
+Solver integration
+
+Load the staff from the database and convert them into the existing scheduler.Staff dataclass.
+
+Convert database shifts into the existing scheduler.Shift dataclass.
+
+Be extremely careful with:
+
+date
+time
+overnight shifts
+certifications
+unavailable dates
+numeric values
+
+Then call exactly:
+
+solver = Solver(staff_list, shifts)
+result = solver.solve()
+
+Do not duplicate scheduling logic in the Flask layer.
+
+The API's responsibility is:
+
+database → solver dataclasses → solver → database/API response
+
+The solver remains responsible for scheduling.
+
+7. SAVE THE RESULT
+
+Every successful generation must create:
+
+one schedules row
+one assignments row per assignment
+one unfilled_shifts row per unfilled shift
+
+The generated schedule must be persisted.
+
+Use a database transaction.
+
+If saving the schedule fails halfway through, rollback the entire operation.
+
+Do not leave orphan assignments or orphan unfilled rows.
+
+8. GENERATE RESPONSE
+
+HTTP 201
+
+{
+  "scheduleId": 1,
+  "facilityId": 1,
+  "startDate": "2026-08-10",
+  "endDate": "2026-08-16",
+  "createdAt": "2026-08-14T...",
+  "assignments": [
+    {
+      "shiftId": "2026-08-10-day",
+      "staffId": "s1"
+    }
+  ],
+  "unfilled": [
+    {
+      "shiftId": "2026-08-12-night",
+      "needed": 1,
+      "assigned": 0,
+      "reasons": [
+        "No staff hold the required certification (RN)"
+      ]
+    }
+  ]
+}
+
+The API response must be generated from the persisted result where practical, so the GET endpoint and POST endpoint have exactly the same representation.
+
+9. GET /schedule/:id
+
+Return the exact same shape as /schedule/generate.
+
+The returned data must correspond to the database rows.
+
+404 if schedule does not exist.
+
+10. GET /schedules
+
+Request:
+
+/schedules?facilityId=1
+
+facilityId is required.
+
+Return:
+
+[
+  {
+    "scheduleId": 1,
+    "facilityId": 1,
+    "startDate": "2026-08-10",
+    "endDate": "2026-08-16",
+    "createdAt": "..."
+  }
+]
+
+Do NOT include assignments or unfilled details.
+
+Sort newest first.
+
+11. ERROR HANDLING
+
+Add centralized Flask error handling.
+
+Every expected error must become:
+
+{
+  "error": "..."
+}
+
+Handle at minimum:
+
+malformed JSON
+missing JSON body
+missing required fields
+invalid dates
+invalid times
+invalid numeric fields
+unknown facility
+duplicate staff
+duplicate shift
+unknown schedule
+database integrity errors
+unexpected server exceptions
+
+Expected client errors:
+
+400
+
+Not found:
+
+404
+
+Duplicate/conflict:
+
+409
+
+Semantically impossible request:
+
+422
+
+Unexpected server failure:
+
+500
+
+Never return a traceback in production responses.
+
+Log the actual exception server-side so debugging remains possible.
+
+12. CORS
+
+Configure CORS using:
+
+ALLOWED_ORIGIN
+
+Default:
+
+*
+
+Allow:
+
+GET
+POST
+OPTIONS
+
+Allow:
+
+Content-Type
+
+OPTIONS requests must work for every API route.
+
+Verify that preflight responses contain the appropriate CORS headers.
+
+Do not hardcode a frontend URL.
+
+13. IMPORTANT DATA-INTEGRITY RULES
+
+Enforce facility isolation.
+
+A staff member belonging to facility 1 must never appear in facility 2's API results or scheduling run.
+
+A shift belonging to facility 1 must never be scheduled using staff from facility 2.
+
+A schedule belongs to exactly one facility.
+
+All schedule generation queries must explicitly filter by facility.
+
+Do not rely solely on frontend filtering for tenant isolation.
+
+14. CODE ORGANIZATION
+
+Keep the architecture simple.
+
+Do NOT introduce:
+
+microservices
+Docker
+Kubernetes
+Redis
+Celery
+message queues
+GraphQL
+unnecessary repository abstractions
+
+A clean Flask monolith is the goal.
+
+If useful, organize into:
+
+app.py
+config.py
+database.py
+models.py
+scheduler.py
+routes/
+    facilities.py
+    staff.py
+    shifts.py
+    schedules.py
+utils/
+    validation.py
+    serialization.py
+
+But do not reorganize Part 1 unnecessarily. Prefer the smallest clean change that gives good maintainability.
+
+15. SERIALIZATION
+
+Create explicit serialization functions rather than exposing SQLAlchemy model objects directly.
+
+For example:
+
+staff_to_json(...)
+shift_to_json(...)
+schedule_to_json(...)
+
+This guarantees the API contract stays stable.
+
+Dates must serialize as:
+
+YYYY-MM-DD
+
+Times as:
+
+HH:MM
+
+Timestamps as ISO-8601 strings.
+
+16. DO NOT BUILD YET
+
+Do NOT implement:
+
+seed_demo.py
+test_app.py
+frontend
+authentication
+email
+deployment
+drag-and-drop
+CSV import
+
+Those belong to later prompts.
+
+This prompt is specifically for the API layer.
+
+17. VERIFICATION BEFORE FINISHING
+
+Before telling me Part 2 is complete:
+
+Start the Flask application.
+Call:
+GET /health
+
+Confirm:
+
+{"status":"ok"}
+Create a test facility through the actual HTTP API.
+Create at least two staff members through the API.
+Intentionally submit:
+{
+  "maxHoursPerWeek": -5
+}
+
+Confirm HTTP 400.
+
+Submit a lowercase certification.
+
+Confirm it comes back uppercase.
+
+Create shifts with lowercase certification.
+
+Confirm scheduling still matches certifications.
+
+Attempt duplicate staff creation.
+
+Confirm HTTP 409.
+
+Attempt to create staff against a nonexistent facility.
+
+Confirm HTTP 404.
+
+Attempt a shift with:
+9am
+
+Confirm HTTP 400, not 500.
+
+Generate a real schedule through:
+POST /schedule/generate
+Fetch it through:
+GET /schedule/:id
+
+Confirm both responses have the same schedule data.
+
+Fetch:
+GET /staff?facilityId=...
+GET /shifts?facilityId=...
+GET /schedules?facilityId=...
+
+Confirm all work.
+
+Test:
+OPTIONS /schedule/generate
+
+Confirm CORS headers are present.
+
+Confirm the database actually contains:
+schedule
+assignments
+unfilled shifts
+
+after generation.
+
+18. FINAL REPORT
+
+When finished, do NOT simply say "done."
+
+Report:
+
+Files changed
+
+List every file created or modified.
+
+API implemented
+
+List every endpoint and its status.
+
+Verification
+
+Show the actual HTTP status/result for each verification above.
+
+Solver integrity
+
+Explicitly confirm:
+
+scheduler.py was not modified.
+Known issues
+
+If anything could not be verified, say exactly what and why.
+
+Do not claim success for something you did not actually execute

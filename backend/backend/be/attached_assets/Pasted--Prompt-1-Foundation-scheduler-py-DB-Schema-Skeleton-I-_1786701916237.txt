@@ -1,0 +1,434 @@
+# Prompt 1 — Foundation: scheduler.py + DB Schema + Skeleton
+
+I'm building a Flask API for a staff-scheduling product called **ShiftLogic**.
+
+This is **Part 1 of 4**. Do ONLY the work described in this prompt. Do not jump ahead to the API contract, seed script, deployment, or the full test suite. Those will be handled in later prompts.
+
+The goal of this step is to create a clean, runnable backend foundation.
+
+---
+
+# 1. CRITICAL RULE: THE SCHEDULER IS FROZEN
+
+The scheduling algorithm is already built and independently tested.
+
+**DO NOT modify it.**
+**DO NOT rewrite it.**
+**DO NOT improve it.**
+**DO NOT optimize it.**
+**DO NOT replace it with OR-Tools or another algorithm.**
+**DO NOT change its behavior.**
+
+Create the following file exactly as provided below:
+
+`/scheduler.py`
+
+```python
+"""
+ShiftLogic - standalone constraint-satisfaction scheduling solver.
+No web layer, no external dependencies beyond the standard library.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, time, datetime, timedelta
+from typing import Optional
+
+
+@dataclass
+class Staff:
+    id: str
+    name: str
+    certifications: set[str]
+    max_hours_per_week: float
+    min_rest_hours: float = 8.0
+    unavailable_dates: set[date] = field(default_factory=set)
+
+
+@dataclass
+class Shift:
+    id: str
+    date: date
+    start_time: time
+    end_time: time
+    required_certification: str
+    min_staff_required: int = 1
+
+    def datetime_range(self) -> tuple[datetime, datetime]:
+        start_dt = datetime.combine(self.date, self.start_time)
+        end_dt = datetime.combine(self.date, self.end_time)
+        if end_dt <= start_dt:
+            end_dt += timedelta(days=1)
+        return start_dt, end_dt
+
+    def duration_hours(self) -> float:
+        start_dt, end_dt = self.datetime_range()
+        return (end_dt - start_dt).total_seconds() / 3600
+
+    def iso_week_key(self) -> tuple[int, int]:
+        iso = self.date.isocalendar()
+        return (iso[0], iso[1])
+
+
+@dataclass
+class Assignment:
+    shift_id: str
+    staff_id: str
+
+
+@dataclass
+class UnfilledShift:
+    shift_id: str
+    needed: int
+    assigned: int
+    reasons: list[str]
+
+
+@dataclass
+class ScheduleResult:
+    assignments: list[Assignment]
+    unfilled: list[UnfilledShift]
+
+    def assignments_by_shift(self) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for a in self.assignments:
+            out.setdefault(a.shift_id, []).append(a.staff_id)
+        return out
+
+    def assignments_by_staff(self) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for a in self.assignments:
+            out.setdefault(a.staff_id, []).append(a.shift_id)
+        return out
+
+
+class Solver:
+    def __init__(self, staff_list: list[Staff], shifts: list[Shift]):
+        self.staff: dict[str, Staff] = {s.id: s for s in staff_list}
+        self.shifts: dict[str, Shift] = {s.id: s for s in shifts}
+        self._assigned_shifts_by_staff: dict[str, list[Shift]] = {
+            sid: [] for sid in self.staff
+        }
+
+    def _cert_pool(self, shift: Shift) -> list[Staff]:
+        return [s for s in self.staff.values() if shift.required_certification in s.certifications]
+
+    def _availability_pool(self, cert_pool: list[Staff], shift: Shift) -> list[Staff]:
+        return [s for s in cert_pool if shift.date not in s.unavailable_dates]
+
+    def _check_dynamic(self, staff: Staff, shift: Shift) -> tuple[bool, Optional[str]]:
+        assigned = self._assigned_shifts_by_staff[staff.id]
+        shift_start, shift_end = shift.datetime_range()
+        for other in assigned:
+            other_start, other_end = other.datetime_range()
+            if shift_start < other_end and other_start < shift_end:
+                return False, "would already be booked on an overlapping shift"
+            if shift_start >= other_end:
+                gap_hours = (shift_start - other_end).total_seconds() / 3600
+            else:
+                gap_hours = (other_start - shift_end).total_seconds() / 3600
+            if gap_hours < staff.min_rest_hours:
+                return False, f"would have less than {staff.min_rest_hours}h rest between shifts"
+        week_key = shift.iso_week_key()
+        week_hours = sum(o.duration_hours() for o in assigned if o.iso_week_key() == week_key)
+        if week_hours + shift.duration_hours() > staff.max_hours_per_week + 1e-9:
+            return False, "would exceed their weekly hour limit"
+        return True, None
+
+    def _hours_assigned_so_far(self, staff_id: str) -> float:
+        return sum(s.duration_hours() for s in self._assigned_shifts_by_staff[staff_id])
+
+    def solve(self) -> ScheduleResult:
+        static_pool: dict[str, tuple[list[Staff], list[Staff]]] = {}
+        for shift in self.shifts.values():
+            cert_pool = self._cert_pool(shift)
+            avail_pool = self._availability_pool(cert_pool, shift)
+            static_pool[shift.id] = (cert_pool, avail_pool)
+
+        ordered_shifts = sorted(
+            self.shifts.values(),
+            key=lambda sh: (len(static_pool[sh.id][1]), sh.date, sh.start_time, sh.id),
+        )
+
+        assignments: list[Assignment] = []
+        unfilled: list[UnfilledShift] = []
+
+        for shift in ordered_shifts:
+            cert_pool, avail_pool = static_pool[shift.id]
+            needed = shift.min_staff_required
+            usable: list[Staff] = []
+            reason_counts: dict[str, int] = {}
+            for staff in avail_pool:
+                ok, reason = self._check_dynamic(staff, shift)
+                if ok:
+                    usable.append(staff)
+                else:
+                    reason_counts[reason] = reason_counts.get(reason, 0) + 1
+            usable.sort(key=lambda s: (self._hours_assigned_so_far(s.id), s.id))
+            selected = usable[:needed]
+            for staff in selected:
+                self._assigned_shifts_by_staff[staff.id].append(shift)
+                assignments.append(Assignment(shift_id=shift.id, staff_id=staff.id))
+            filled = len(selected)
+            if filled < needed:
+                reasons: list[str] = []
+                if not cert_pool:
+                    reasons.append(f"No staff hold the required certification ({shift.required_certification})")
+                elif not avail_pool:
+                    reasons.append("All certified staff are marked unavailable on this date")
+                elif reason_counts:
+                    for reason, count in sorted(reason_counts.items(), key=lambda kv: -kv[1]):
+                        plural = "staff member" if count == 1 else "staff"
+                        reasons.append(f"{count} certified {plural} {reason}")
+                else:
+                    reasons.append("Not enough certified, available staff to fill this shift")
+                unfilled.append(UnfilledShift(shift_id=shift.id, needed=needed, assigned=filled, reasons=reasons))
+
+        return ScheduleResult(assignments=assignments, unfilled=unfilled)
+```
+
+Treat this file as immutable from this point onward.
+
+---
+
+# 2. TECH STACK
+
+Use:
+
+* Python 3.11+
+* Flask
+* SQLite
+* SQLAlchemy
+* Flask-Migrate/Alembic if appropriate
+* pytest for testing
+* python-dotenv for local environment configuration if useful
+
+Do not introduce:
+
+* PostgreSQL
+* Redis
+* Celery
+* Docker unless genuinely necessary
+* Kubernetes
+* microservices
+* message queues
+* unnecessary abstractions
+
+This is intentionally a simple monolithic MVP.
+
+---
+
+# 3. DATABASE
+
+Create the SQLite database layer.
+
+Use SQLAlchemy models.
+
+The database must contain:
+
+## facilities
+
+* id — integer primary key
+* name — required
+* created_at — timestamp
+
+## staff
+
+* facility_id — foreign key to facilities
+* id — string
+* name — required
+* certifications — JSON array
+* max_hours_per_week — number
+* min_rest_hours — number, default 8
+* unavailable_dates — JSON array of `"YYYY-MM-DD"` strings
+
+Primary key:
+
+```text
+(facility_id, id)
+```
+
+## shifts
+
+* facility_id — foreign key to facilities
+* id — string
+* date
+* start_time
+* end_time
+* required_certification
+* min_staff_required — default 1
+
+Primary key:
+
+```text
+(facility_id, id)
+```
+
+## schedules
+
+* id — autoincrement integer primary key
+* facility_id
+* start_date
+* end_date
+* created_at
+
+## assignments
+
+* id — autoincrement integer primary key
+* schedule_id
+* shift_id
+* staff_id
+
+## unfilled_shifts
+
+* id — autoincrement integer primary key
+* schedule_id
+* shift_id
+* needed
+* assigned
+* reasons — JSON array of strings
+
+Add appropriate foreign keys and indexes.
+
+Preserve the composite facility-scoped identity of staff and shifts.
+
+Do not unnecessarily redesign the schema.
+
+---
+
+# 4. DATABASE INTEGRITY
+
+Implement reasonable constraints.
+
+Examples:
+
+* facility name cannot be null/empty
+* staff belongs to an existing facility
+* shift belongs to an existing facility
+* schedule belongs to an existing facility
+* assignment belongs to an existing schedule
+* unfilled shift belongs to an existing schedule
+* `min_staff_required` must be positive
+* dates must be representable correctly
+
+Do not rely only on frontend validation.
+
+---
+
+# 5. APPLICATION STRUCTURE
+
+Create a clean but simple structure.
+
+For example:
+
+```text
+shiftlogic/
+├── app.py
+├── scheduler.py
+├── models.py
+├── database.py
+├── config.py
+├── requirements.txt
+├── .env.example
+├── seed_demo.py
+├── test_app.py
+└── ...
+```
+
+You may use packages instead of a flat structure if that genuinely improves maintainability.
+
+Do NOT create unnecessary layers merely for architectural appearance.
+
+---
+
+# 6. FLASK SKELETON
+
+Create a Flask application that:
+
+* starts successfully
+* has `/health`
+* returns:
+
+```json
+{
+  "status": "ok"
+}
+```
+
+The `/health` endpoint must not access the database.
+
+Configure:
+
+* `PORT` default `5000`
+* `ALLOWED_ORIGIN` default `*`
+* `FLASK_DEBUG` default enabled for local development
+
+The server must bind to:
+
+```text
+0.0.0.0
+```
+
+not localhost.
+
+Do not implement the complete API yet.
+
+---
+
+# 7. CONFIGURATION
+
+Never hardcode deployment-specific values.
+
+Use environment variables.
+
+Create `.env.example` containing the supported configuration.
+
+Be careful with `FLASK_DEBUG`.
+
+It can default to development behavior locally, but production deployment must be able to explicitly disable it.
+
+---
+
+# 8. INITIAL VERIFICATION
+
+Before finishing this step:
+
+1. Install dependencies.
+2. Create the SQLite database.
+3. Run the Flask application.
+4. Confirm `/health` returns HTTP 200.
+5. Confirm the response is exactly:
+
+```json
+{"status":"ok"}
+```
+
+6. Confirm `scheduler.py` is byte-for-byte the supplied implementation or otherwise verify that its contents were not changed.
+7. Run a minimal Python check proving the solver can still be imported and instantiated.
+
+Do not build the API endpoints yet.
+
+Do not build seed data yet.
+
+Do not write the mandatory integration suite yet.
+
+---
+
+# 9. IMPORTANT WORKING STYLE
+
+Do not ask unnecessary clarification questions.
+
+If a minor implementation detail is unspecified, make the simplest reasonable choice and document it.
+
+Do not modify working code just to make it stylistically different.
+
+At the end, report:
+
+* files created
+* database schema created
+* commands used to run the application
+* `/health` result
+* confirmation that `scheduler.py` was not modified
+
+Do not claim later phases are complete.
